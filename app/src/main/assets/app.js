@@ -2,6 +2,8 @@
 (function () {
   'use strict';
   const Q = window.QUESTIONS || [];
+  const G = window.GROUPS || [];
+  const T2G = {}; Q.forEach(q => { T2G[q.t] = q.g; });
   const LETTERS = ['א', 'ב', 'ג', 'ד'];
   const COLORS = ['#1554D1', '#0A2A6B', '#0E7490', '#7C3AED', '#DB2777', '#EA580C', '#16A34A', '#334155'];
   const KEY = 'netquiz_v1';
@@ -9,9 +11,10 @@
   const app = document.getElementById('app');
 
   /* ------------------------------------------------ storage */
-  const blank = () => ({ profile: null, points: 0, quizzes: [], seen: {}, topic: {}, level: { CCNA: { a: 0, c: 0 }, CCNP: { a: 0, c: 0 } }, friends: {}, bestStreak: 0, answered: 0, prefs: { mode: 'MIX', n: 10 } });
+  const blank = () => ({ profile: null, points: 0, quizzes: [], seen: {}, topic: {}, level: { CCNA: { a: 0, c: 0 }, CCNP: { a: 0, c: 0 } }, friends: {}, bestStreak: 0, answered: 0, prefs: { mode: 'MIX', n: 10, topics: [], tlv: 'ALL', tn: 10 }, rating: null });
   let S;
   try { S = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { S = blank(); }
+  S.prefs = Object.assign({ mode: 'MIX', n: 10, topics: [], tlv: 'ALL', tn: 10 }, S.prefs || {});
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { } };
 
   /* ------------------------------------------------ helpers */
@@ -46,6 +49,8 @@
     target: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1554D1" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="#1554D1"/></svg>`,
     bolt: `<svg width="14" height="14" viewBox="0 0 24 24" fill="#FFD34D"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>`,
     crown: `<svg width="26" height="20" viewBox="0 0 26 20"><path d="M2 6l5.5 5L13 2l5.5 9L24 6l-2.5 12h-17z" fill="#F5B301" stroke="#C98A00" stroke-width="1.2" stroke-linejoin="round"/></svg>`,
+    book: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1554D1" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M9 7h6M9 11h6"/></svg>`,
+    star: `<svg viewBox="0 0 24 24" width="100%" height="100%"><path d="M12 2.5l2.9 6 6.6.8-4.9 4.6 1.3 6.5L12 17.2l-5.9 3.2 1.3-6.5L2.5 9.3l6.6-.8z"/></svg>`,
     trash: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>`,
     modeA: `<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#1554D1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01M11 7h6M11 17h6"/></svg>`,
     modeP: `<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 15.6 6.6 18.5l1.2-6-4.5-4.2 6.1-.7z"/></svg>`,
@@ -122,6 +127,7 @@
     else if (screen === 'result') app.innerHTML = resultView();
     else if (screen === 'league') app.innerHTML = leagueView() + nav();
     else if (screen === 'stats') app.innerHTML = statsView() + nav();
+    else if (screen === 'topics') app.innerHTML = topicsView();
     bind();
   }
 
@@ -170,14 +176,20 @@
       <div class="seg">${[10, 20, 30, 50].map(k => `<button data-n="${k}" class="${n === k ? 'on' : ''}">${k}</button>`).join('')}</div></div>
       <div class="section"><button class="btn primary" data-act="start">התחל מבחן ←</button></div>
       <div class="section"><div class="tile-grid">
+        <button class="tile wide" data-go="topics"><div class="ic">${I.book}</div><span class="tw"><b>תרגול לפי נושא</b><small>בוחרים נושא אחד או כמה (למשל OSPF) ומתרגלים רק אותו · ${G.length} נושאים</small></span></button>
         <button class="tile" data-act="weak"><div class="ic">${I.target}</div><b>חיזוק נקודות חולשה</b><small>10 שאלות מהנושאים שבהם טעית הכי הרבה</small></button>
         <button class="tile" data-go="league"><div class="ic">${I.users}</div><b>ליגת חברים</b><small>${Object.keys(S.friends).length ? Object.keys(S.friends).length + ' חברים בליגה' : 'הזמן חברים להתחרות'}</small></button>
-      </div></div></div>`;
+      </div></div>${rateCard()}</div>`;
   }
 
   /* ------------------------------------------------ quiz engine */
+  function topicPool() {
+    const sel = S.prefs.topics, lv = S.prefs.tlv;
+    return Q.filter(q => sel.includes(q.g) && (lv === 'ALL' || q.lv === lv));
+  }
   function pick(mode, n, weak) {
-    let pool = mode === 'MIX' ? Q : Q.filter(q => q.lv === mode);
+    let pool = mode === 'TOPIC' ? topicPool() : mode === 'MIX' ? Q : Q.filter(q => q.lv === mode);
+    if (n <= 0) n = pool.length;
     if (weak) {
       const acc = t => { const s = S.topic[t]; return s && s.a ? s.c / s.a : 1; };
       const topics = [...new Set(Q.map(q => q.t))].filter(t => S.topic[t] && S.topic[t].a).sort((a, b) => acc(a) - acc(b)).slice(0, 5);
@@ -188,14 +200,67 @@
     if (unseen.length < n && unseen.length === 0) { pool.forEach(q => delete S.seen[q.id]); }
     return shuffle(list).map(q => { const opts = shuffle([q.c, ...q.w]); return { q, opts, ci: opts.indexOf(q.c) }; });
   }
-  function startQuiz(weak) {
-    const mode = weak ? 'MIX' : S.prefs.mode, n = weak ? 10 : S.prefs.n;
+  function startQuiz(weak, topic) {
+    const mode = topic ? 'TOPIC' : weak ? 'MIX' : S.prefs.mode, n = topic ? S.prefs.tn : weak ? 10 : S.prefs.n;
     const items = pick(mode, n, weak);
-    if (!items.length) { toast('אין עדיין מספיק נתונים לחיזוק – שחק מבחן רגיל קודם'); return; }
-    quiz = { mode: weak ? 'WEAK' : mode, items, i: 0, sel: -1, done: false, ans: [], streak: 0, best: 0, pts: 0, start: Date.now() };
+    if (!items.length) { toast(topic ? 'בחר לפחות נושא אחד עם שאלות' : 'אין עדיין מספיק נתונים לחיזוק – שחק מבחן רגיל קודם'); return; }
+    quiz = { mode: topic ? 'TOPIC' : weak ? 'WEAK' : mode, items, i: 0, sel: -1, done: false, ans: [], streak: 0, best: 0, pts: 0, start: Date.now() };
     go('quiz');
   }
-  const modeName = m => ({ CCNA: 'מבחן CCNA', CCNP: 'מבחן CCNP', MIX: 'מבחן מעורב', WEAK: 'חיזוק נקודות חולשה' })[m];
+  const modeName = m => m === 'TOPIC' ? (S.prefs.topics.length === 1 ? 'תרגול: ' + G[S.prefs.topics[0]] : 'תרגול לפי נושאים') : ({ CCNA: 'מבחן CCNA', CCNP: 'מבחן CCNP', MIX: 'מבחן מעורב', WEAK: 'חיזוק נקודות חולשה' })[m];
+
+  /* ------------------------------------------------ topic picker */
+  function gstats() {
+    const r = G.map(() => ({ a: 0, c: 0 }));
+    Object.entries(S.topic).forEach(([t, v]) => { const g = T2G[t]; if (g != null) { r[g].a += v.a; r[g].c += v.c; } });
+    return r;
+  }
+  function topicsView() {
+    const lv = S.prefs.tlv, sel = S.prefs.topics, st = gstats();
+    const cnt = G.map((_, i) => Q.filter(q => q.g === i && (lv === 'ALL' || q.lv === lv)).length);
+    const total = topicPool().length, tn = S.prefs.tn;
+    const cards = G.map((name, i) => {
+      if (!cnt[i]) return '';
+      const s = st[i], acc = s.a ? Math.round(s.c / s.a * 100) : null, on = sel.includes(i);
+      return `<button class="topic ${on ? 'on' : ''}" data-tp="${i}"><span class="tchk">${on ? I.check : ''}</span>
+        <span class="tx"><b>${esc(name)}</b><small>${cnt[i]} שאלות${acc != null ? ` · דיוק ${acc}%` : ''}</small>
+        ${acc != null ? `<span class="tbar"><i style="width:${acc}%" class="${acc < 60 ? 'low' : acc < 80 ? 'mid' : ''}"></i></span>` : ''}</span></button>`;
+    }).join('');
+    const nBtn = k => `<button data-tn="${k}" class="${tn === k ? 'on' : ''}">${k ? k : 'הכול'}</button>`;
+    return `<div class="screen" style="padding-bottom:150px"><div class="page-head"><h2>תרגול לפי נושא</h2><p>בחר נושא אחד או כמה – למשל רק OSPF – ותרגל רק אותם. הדיוק שלך בכל נושא מוצג ליד השם.</p></div>
+      <div class="section"><div class="seg">${[['ALL', 'הכול'], ['CCNA', 'CCNA'], ['CCNP', 'CCNP']].map(([k, t]) => `<button data-tlv="${k}" class="${lv === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+      <div class="tp-tools"><button data-act="tpAll">בחר הכול</button><button data-act="tpNone">נקה בחירה</button><button data-act="tpWeak">הנושאים החלשים שלי</button></div>
+      <div class="topics">${cards}</div></div></div>
+      <div class="tp-foot"><div class="tp-n"><span>שאלות בתרגול</span><div class="seg sm">${[10, 20, 30, 0].map(nBtn).join('')}</div></div>
+      <div class="row"><button class="btn soft" data-go="home">חזרה</button><button class="btn primary" data-act="startTopic" ${total ? '' : 'disabled'}>${sel.length ? `התחל · ${Math.min(total, tn || total)} שאלות` : 'בחר נושא כדי להתחיל'}</button></div></div>`;
+  }
+
+  /* ------------------------------------------------ rating */
+  function starsHtml(v, attr) { return [1, 2, 3, 4, 5].map(k => `<button class="st ${k <= v ? 'on' : ''}" ${attr}="${k}" aria-label="${k} כוכבים">${I.star}</button>`).join(''); }
+  function rateCard() {
+    const r = S.rating;
+    return `<div class="section"><div class="card rate"><div class="rate-h"><div><h3>${r ? 'תודה על הדירוג!' : 'אהבת את נטקוויז?'}</h3>
+      <p>${r ? `דירגת ${r.stars} מתוך 5 · אפשר לשנות בכל רגע` : 'דרג את האפליקציה – זה לוקח שנייה'}</p></div></div>
+      <div class="stars">${starsHtml(r ? r.stars : 0, 'data-star')}</div></div></div>`;
+  }
+  function rateSheet(v) {
+    const labels = ['', 'לא אהבתי', 'צריך שיפור', 'בסדר', 'טוב מאוד', 'מעולה!'];
+    let cur = v;
+    sheet(`<h3>דירוג נטקוויז</h3><p>כמה כוכבים מגיעים לאפליקציה?</p>
+      <div class="stars big" id="rs">${starsHtml(cur, 'data-rs')}</div><div class="rate-lbl" id="rl">${labels[cur]}</div>
+      <textarea class="field" id="rt" rows="3" placeholder="מה אהבת? מה כדאי לשפר? (לא חובה)" style="resize:none">${S.rating && S.rating.text ? esc(S.rating.text) : ''}</textarea>
+      <div class="row"><button class="btn soft" id="rsave">שמירת הדירוג</button><button class="btn primary" id="rsend">${I.share} שמירה ושליחה</button></div>`,
+      el => {
+        const paint = () => { el.querySelectorAll('[data-rs]').forEach(b => b.classList.toggle('on', +b.dataset.rs <= cur)); $('#rl', el).textContent = labels[cur]; };
+        el.querySelectorAll('[data-rs]').forEach(b => b.onclick = () => { cur = +b.dataset.rs; paint(); vib(15); });
+        const store = () => { S.rating = { stars: cur, text: $('#rt', el).value.trim().slice(0, 500), ts: Date.now() }; save(); };
+        $('#rsave', el).onclick = () => { store(); el.remove(); toast('תודה על הדירוג! ⭐'); render(); };
+        $('#rsend', el).onclick = () => {
+          store(); el.remove(); render();
+          doShare(`⭐ דירוג נטקוויז: ${'★'.repeat(cur)}${'☆'.repeat(5 - cur)} (${cur}/5)` + (S.rating.text ? `\n${S.rating.text}` : '') + `\n— ${S.profile.name}`);
+        };
+      });
+  }
 
   function quizView() {
     const it = quiz.items[quiz.i], q = it.q, n = quiz.items.length;
@@ -343,7 +408,7 @@
   function statsView() {
     const tot = S.level.CCNA.a + S.level.CCNP.a, cor = S.level.CCNA.c + S.level.CCNP.c;
     const bar = (lbl, c, a) => `<div class="bar-row"><div class="lbl"><span>${esc(lbl)}</span><span>${a ? Math.round(c / a * 100) + '%' : '—'} · ${c}/${a}</span></div><div class="track"><i style="width:${a ? c / a * 100 : 0}%"></i></div></div>`;
-    const topics = Object.entries(S.topic).filter(([, v]) => v.a >= 1).sort((x, y) => x[1].c / x[1].a - y[1].c / y[1].a);
+    const gs = gstats(), topics = G.map((n, i) => [n, gs[i], i]).filter(([, v]) => v.a >= 1).sort((x, y) => x[1].c / x[1].a - y[1].c / y[1].a);
     const last = S.quizzes.slice(-10);
     const coveredA = Q.filter(q => q.lv === 'CCNA' && S.seen[q.id]).length, coveredP = Q.filter(q => q.lv === 'CCNP' && S.seen[q.id]).length;
     return `<div class="screen"><div class="page-head"><h2>ההתקדמות שלי</h2><p>${esc(S.profile.name)} · הצטרפת ב־${new Date(S.profile.created).toLocaleDateString('he-IL')}</p></div>
@@ -352,8 +417,8 @@
       <div class="section"><div class="card"><h3>לפי מסלול</h3>${bar('CCNA', S.level.CCNA.c, S.level.CCNA.a)}${bar('CCNP', S.level.CCNP.c, S.level.CCNP.a)}
       <div style="font-size:12.5px;color:var(--muted);margin-top:6px">כיסוי המאגר: ${coveredA} מתוך ${Q.filter(q => q.lv === 'CCNA').length} שאלות CCNA, ‏${coveredP} מתוך ${Q.filter(q => q.lv === 'CCNP').length} שאלות CCNP</div></div>
       <div class="card"><h3>10 המבחנים האחרונים</h3>${last.length ? `<div class="hist">${last.map(q => `<div style="height:${Math.max(4, q.pct)}%"><span>${q.pct}</span></div>`).join('')}</div>` : '<div class="empty">עוד לא נערכו מבחנים</div>'}</div>
-      <div class="card"><h3>נושאים לחיזוק</h3>${topics.length ? topics.slice(0, 10).map(([t, v]) => bar(t, v.c, v.a)).join('') : '<div class="empty">ענו על כמה שאלות כדי לראות כאן ניתוח</div>'}</div>
-      <div class="row"><button class="btn soft" data-act="profile">עריכת פרופיל</button><button class="btn ghost" data-act="reset">איפוס נתונים</button></div></div></div>`;
+      <div class="card"><h3>נושאים לחיזוק</h3>${topics.length ? '<div style="font-size:12.5px;color:var(--muted);margin:-4px 0 8px">לחיצה על נושא מתחילה תרגול רק עליו</div>' + topics.slice(0, 10).map(([t, v, i]) => `<button class="bar-btn" data-tg="${i}">${bar(t, v.c, v.a)}</button>`).join('') : '<div class="empty">ענו על כמה שאלות כדי לראות כאן ניתוח</div>'}</div>
+      <div class="row"><button class="btn soft" data-act="profile">עריכת פרופיל</button><button class="btn ghost" data-act="reset">איפוס נתונים</button></div></div>${rateCard()}</div>`;
   }
   function profileSheet() {
     let color = S.profile.color;
@@ -382,6 +447,11 @@
       app.querySelectorAll('.opt').forEach(x => x.classList.remove('sel')); b.classList.add('sel');
       const ck = $('[data-act="check"]'); if (ck) ck.disabled = false;
     });
+    app.querySelectorAll('[data-tp]').forEach(b => b.onclick = () => { const i = +b.dataset.tp, a = S.prefs.topics; const k = a.indexOf(i); k >= 0 ? a.splice(k, 1) : a.push(i); save(); render(); });
+    app.querySelectorAll('[data-tlv]').forEach(b => b.onclick = () => { S.prefs.tlv = b.dataset.tlv; save(); render(); });
+    app.querySelectorAll('[data-tn]').forEach(b => b.onclick = () => { S.prefs.tn = +b.dataset.tn; save(); render(); });
+    app.querySelectorAll('[data-tg]').forEach(b => b.onclick = () => { S.prefs.topics = [+b.dataset.tg]; S.prefs.tlv = 'ALL'; save(); startQuiz(false, true); });
+    app.querySelectorAll('[data-star]').forEach(b => b.onclick = () => rateSheet(+b.dataset.star));
     app.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { delete S.friends[b.dataset.del]; save(); render(); });
     app.querySelectorAll('[data-act]').forEach(b => b.onclick = () => {
       const a = b.dataset.act;
@@ -391,7 +461,11 @@
       else if (a === 'reveal') answer(true);
       else if (a === 'next') next();
       else if (a === 'quit') confirmQuit();
-      else if (a === 'again') startQuiz(quiz && quiz.mode === 'WEAK');
+      else if (a === 'again') startQuiz(quiz && quiz.mode === 'WEAK', quiz && quiz.mode === 'TOPIC');
+      else if (a === 'startTopic') startQuiz(false, true);
+      else if (a === 'tpAll') { S.prefs.topics = G.map((_, i) => i); save(); render(); }
+      else if (a === 'tpNone') { S.prefs.topics = []; save(); render(); }
+      else if (a === 'tpWeak') { const gs = gstats(); const w = G.map((_, i) => i).filter(i => gs[i].a >= 3).sort((x, y) => gs[x].c / gs[x].a - gs[y].c / gs[y].a).slice(0, 3); if (!w.length) toast('ענה קודם על כמה שאלות כדי שנזהה נושאים חלשים'); else { S.prefs.topics = w; save(); render(); } }
       else if (a === 'shareRes') doShare(shareText(`השגתי ${quiz.result.pct}% ב${modeName(quiz.mode)} (${quiz.result.c}/${quiz.result.n}) 💪`));
       else if (a === 'invite') doShare(shareText());
       else if (a === 'addFriend') addFriendSheet();
